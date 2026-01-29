@@ -1,0 +1,7 @@
+flask
+flask-cors
+skyfield
+pyproj
+numpy
+requests
+waitress

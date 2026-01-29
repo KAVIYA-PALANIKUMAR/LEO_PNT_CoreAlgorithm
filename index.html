@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LEO PNT Professional Visualization</title>
+    <!-- Favicon embedded as data URI to avoid browser requesting /favicon.ico and causing 404 -->
+    <link rel="icon"
+        href="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23262626'/%3E%3Ctext x='32' y='44' font-size='36' fill='%23ffffff' text-anchor='middle' font-family='Inter, Arial, sans-serif'%3EP%3C/text%3E%3C/svg%3E">
+    <!-- CesiumJS -->
+    <script src="https://cesium.com/downloads/cesiumjs/releases/1.114/Build/Cesium/Cesium.js"></script>
+    <link href="https://cesium.com/downloads/cesiumjs/releases/1.114/Build/Cesium/Widgets/widgets.css" rel="stylesheet">
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+
+    <style>
+        body,
+        html {
+            width: 100%;
+            height: 100%;
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+        }
+
+        #cesiumContainer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 0;
+        }
+
+        /* Custom UI Overlay */
+        .overlay-panel {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            background: rgba(23, 23, 23, 0.85);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 12px;
+            padding: 20px;
+            color: white;
+            z-index: 1000;
+            width: 320px;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
+        }
+
+        .metric-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 8px;
+            font-size: 0.9rem;
+        }
+
+        .metric-label {
+            color: #9ca3af;
+        }
+
+        .metric-val {
+            font-weight: 600;
+            color: #f3f4f6;
+        }
+
+        .status-indicator {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            margin-right: 6px;
+        }
+
+        .status-green {
+            background-color: #10b981;
+            box-shadow: 0 0 8px #10b981;
+        }
+
+        .status-red {
+            background-color: #ef4444;
+            box-shadow: 0 0 8px #ef4444;
+        }
+
+        /* Toolbar */
+        .toolbar {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%);
+            background: rgba(23, 23, 23, 0.9);
+            border-radius: 50px;
+            padding: 10px 20px;
+            display: flex;
+            gap: 15px;
+            z-index: 1000;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
+
+        .tool-btn {
+            background: transparent;
+            border: none;
+            color: #d1d5db;
+            cursor: pointer;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-weight: 600;
+            transition: all 0.2s;
+        }
+
+        .tool-btn:hover {
+            background: rgba(255, 255, 255, 0.1);
+            color: white;
+        }
+
+        .tool-btn.active {
+            background: #3b82f6;
+            color: white;
+        }
+
+        /* Hide Cesium Credit for clean look */
+        .cesium-viewer-bottom {
+            display: none;
+        }
+    </style>
+    <script>
+        // Global Error Handler
+        window.onerror = function (msg, url, line, col, error) {
+            console.error("Global Error:", msg, "Line:", line);
+        };
+    </script>
+</head>
+
+<body>
+    <div id="cesiumContainer"></div>
+
+    <!-- Info Panel -->
+    <div class="overlay-panel">
+        <h1 class="text-xl font-bold mb-4 flex items-center">
+            <span class="status-indicator status-green" id="connStatus"></span>
+            LEO PNT Monitor
+        </h1>
+
+        <div class="space-y-4">
+            <div>
+                <h2 class="text-xs uppercase tracking-wider text-gray-500 font-bold mb-2">Receiver State</h2>
+                <div class="metric-row">
+                    <span class="metric-label">Latitude</span>
+                    <span class="metric-val" id="latVal">—</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Longitude</span>
+                    <span class="metric-val" id="lonVal">—</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Altitude</span>
+                    <span class="metric-val" id="altVal">—</span>
+                </div>
+            </div>
+
+            <div class="border-t border-gray-700 pt-3">
+                <h2 class="text-xs uppercase tracking-wider text-gray-500 font-bold mb-2">Solver Metrics (Estimated)
+                </h2>
+
+                <!-- Added Estimated Coordinates for Comparison -->
+                <div class="metric-row">
+                    <span class="metric-label">Est Lat</span>
+                    <span class="metric-val text-cyan-400" id="estLatVal">—</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Est Lon</span>
+                    <span class="metric-val text-cyan-400" id="estLonVal">—</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Est Alt</span>
+                    <span class="metric-val text-cyan-400" id="estAltVal">—</span>
+                </div>
+                <div class="border-b border-gray-700 my-2"></div>
+
+                <div class="metric-row">
+                    <span class="metric-label">Mode</span>
+                    <span class="metric-val text-blue-400" id="modeVal">—</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Position Error</span>
+                    <span class="metric-val text-red-400" id="errVal">—</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">Visible Sats</span>
+                    <span class="metric-val text-blue-400" id="satCountVal">—</span>
+                </div>
+                <div class="metric-row">
+                    <span class="metric-label">PDOP</span>
+                    <span class="metric-val" id="pdopVal">—</span>
+                </div>
+            </div>
+
+            <!-- Doppler Chart Container (Hidden by default) -->
+            <div id="dopplerChartContainer" class="hidden border-t border-gray-700 pt-3 mt-2">
+                <h2 class="text-xs uppercase tracking-wider text-gray-500 font-bold mb-2">Doppler Curve</h2>
+                <canvas id="dopplerCanvas" width="280" height="100"
+                    style="background: rgba(0,0,0,0.3); border-radius: 4px;"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toolbar -->
+    <div class="toolbar">
+        <button class="tool-btn active" onclick="viewMode('receiver')">Receiver View</button>
+        <button class="tool-btn" onclick="viewMode('global')">Global View</button>
+        <button class="tool-btn" onclick="viewMode('street')">Street View</button>
+        <button class="tool-btn" style="color: #4ade80;" onclick="replayConvergence()">Replay Convergence</button>
+    </div>
+
+    <script>
+        const CESIUM_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiJiNjVkYjhhZi02YzQwLTRmYWItOTg3ZC02YjBkYWYzZjM1MWYiLCJpZCI6MzYxMTU4LCJpYXQiOjE3NjMzOTEwOTV9.OXWuikU6RqIlxcrTSmaLplhgKFJU9KKWsmbD3__8zNE";
+        Cesium.Ion.defaultAccessToken = CESIUM_TOKEN;
+
+        // Define College Coordinates (Precise User Location) - Defined EARLY for entity use
+        const RX_LAT = 12.971836;
+        const RX_LON = 80.044117;
+        const RX_ALT = 0.0;
+
+        // 1. Initialize Cesium Viewer
+        const viewer = new Cesium.Viewer('cesiumContainer', {
+            // Use a built-in, always-available terrain provider to avoid API differences
+            terrainProvider: new Cesium.EllipsoidTerrainProvider(),
+            baseLayerPicker: true,
+            geocoder: false,
+            homeButton: false,
+            infoBox: false,
+            sceneModePicker: false,
+            selectionIndicator: false,
+            timeline: false,
+            navigationHelpButton: false,
+            animation: false,
+            requestRenderMode: false,
+            maximumRenderTimeChange: Infinity,
+            creditContainer: document.createElement('div'),
+            contextOptions: {
+                webgl: {
+                    alpha: false,
+                    antialias: true,
+                    preserveDrawingBuffer: true,
+                    failIfMajorPerformanceCaveat: false,
+                    depth: true,
+                    stencil: false
+                },
+            }
+        });
+
+        // Enable lighting
+        viewer.scene.globe.enableLighting = true;
+
+        // Async load buildings
+        (async () => {
+            try {
+                const buildings = await Cesium.createOsmBuildingsAsync();
+                viewer.scene.primitives.add(buildings);
+            } catch (e) {
+                console.error("Failed to load 3D Buildings:", e);
+            }
+        })();
+
+        // 2. Setup Data Sources
+        const persistentSource = new Cesium.CustomDataSource('persistent');
+        viewer.dataSources.add(persistentSource);
+
+        const dynamicSource = new Cesium.CustomDataSource('dynamic');
+        viewer.dataSources.add(dynamicSource);
+
+        // Receiver Entity (True Position - Green)
+        let receiverEntity = persistentSource.entities.add({
+            id: 'receiver',
+            // Cesium.fromDegrees expects (longitude, latitude, height)
+            position: Cesium.Cartesian3.fromDegrees(RX_LON, RX_LAT, RX_ALT), // Initial pos
+            point: {
+                pixelSize: 15,
+                color: Cesium.Color.LIMEGREEN,
+                outlineColor: Cesium.Color.WHITE,
+                outlineWidth: 2,
+                heightReference: Cesium.HeightReference.CLAMP_TO_GROUND
+            },
+            label: {
+                text: 'Receiver (True)',
+                font: '14px Inter',
+                style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+                outlineWidth: 2,
+                verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+                pixelOffset: new Cesium.Cartesian2(0, -20),
+                heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+                disableDepthTestDistance: Number.POSITIVE_INFINITY
+            }
+        });
+
+        // Error Line Entity (Visualizes the error vector)
+        let errorLineEntity = persistentSource.entities.add({
+            id: 'errorLine',
+            polyline: {
+                positions: [],
+                width: 2,
+                material: new Cesium.PolylineDashMaterialProperty({
+                    color: Cesium.Color.RED,
+                    dashLength: 16.0
+                }),
+                clampToGround: true // Make error line follow terrain
+            }
+        });
+
+        // Target/Highlight Entity (Ground Circle - PULSE)
+        let targetEntity = persistentSource.entities.add({
+            id: 'target',
+            ellipse: {
+                semiMinorAxis: 20.0,
+                semiMajorAxis: 20.0,
+                material: new Cesium.ColorMaterialProperty(new Cesium.CallbackProperty((time, result) => {
+                    const alpha = (Math.sin(Date.now() / 200) + 1) / 2 * 0.4 + 0.2; // Pulse alpha
+                    return Cesium.Color.CYAN.withAlpha(alpha);
+                }, false)),
+                outline: true,
+                outlineColor: Cesium.Color.CYAN,
+                outlineWidth: 3,
+                height: 0,
+                heightReference: Cesium.HeightReference.CLAMP_TO_GROUND
+            }
+        });
+
+        // Estimated Entity (Solver Result - Cyan)
+        let estimatedEntity = persistentSource.entities.add({
+            id: 'estimated',
+            point: {
+                pixelSize: 20,
+                color: Cesium.Color.CYAN,
+                outlineColor: Cesium.Color.BLACK,
+                outlineWidth: 2,
+                heightReference: Cesium.HeightReference.CLAMP_TO_GROUND
+            },
+            label: {
+                text: 'FINAL FIX',
+                font: '16px Inter',
+                style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+                fillColor: Cesium.Color.CYAN,
+                outlineColor: Cesium.Color.BLACK,
+                outlineWidth: 4,
+                verticalOrigin: Cesium.VerticalOrigin.TOP,
+                pixelOffset: new Cesium.Cartesian2(0, 25),
+                heightReference: Cesium.HeightReference.CLAMP_TO_GROUND,
+                disableDepthTestDistance: Number.POSITIVE_INFINITY, // Keep label visible
+                distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 5000000)
+            }
+        });
+
+        // Trail Entity (Convergence Path)
+        let trailEntity = persistentSource.entities.add({
+            id: 'trail',
+            polyline: {
+                positions: [],
+                width: 4,
+                arcType: Cesium.ArcType.NONE,
+                material: new Cesium.PolylineGlowMaterialProperty({
+                    glowPower: 0.3,
+                    color: Cesium.Color.YELLOW
+                })
+            }
+        });
+
+        // State
+        let isTracking = true;
+        let lastData = null;
+        let convergenceHistory = [];
+        let isAnimating = false;
+
+        // Define PUNE Coordinates (Use variables for consistency)
+        const API_URL = "http://127.0.0.1:5001/api/pnt";
+
+        // 3. Data Fetching Loop
+        async function fetchData() {
+            // Don't fetch while animating to avoid jitter
+            if (isAnimating) {
+                setTimeout(fetchData, 1000);
+                return;
+            }
+
+            let data = null;
+
+            // Try real backend first; if it fails, generate mock data so UI stays populated
+            try {
+                const response = await fetch(API_URL + "?t=" + new Date().getTime(), {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        lat: RX_LAT,
+                        lon: RX_LON,
+                        alt_m: RX_ALT
+                    }),
+                    // small timeout not available natively; keep simple for now
+                });
+
+                if (response.ok) {
+                    data = await response.json();
+                    document.getElementById('connStatus').className = 'status-indicator status-green';
+                } else {
+                    throw new Error('Bad response');
+                }
+            } catch (e) {
+                console.warn('API unavailable, using mock data:', e.message);
+                document.getElementById('connStatus').className = 'status-indicator status-red';
+                data = generateMockData();
+            }
+
+            // Capture new convergence history if present
+            try {
+                const newHistory = data && data.pnt_result && data.pnt_result.history;
+                if (newHistory && (!lastData || (lastData.pnt_result && lastData.pnt_result.iterations) !== data.pnt_result.iterations)) {
+                    convergenceHistory = newHistory;
+                }
+
+                if (data) {
+                    updateVisualization(data);
+                    updateUI(data);
+                }
+            } catch (err) {
+                console.error('Update error:', err);
+            }
+
+            setTimeout(fetchData, 2000);
+        }
+
+        // Mock data generator for UI when backend isn't running
+        function generateMockData() {
+            const baseLat = RX_LAT;
+            const baseLon = RX_LON;
+            const now = Date.now();
+
+            const sats = [];
+            const satCount = 6;
+            for (let i = 0; i < satCount; i++) {
+                const ang = (i / satCount) * Math.PI * 2 + (now / 30000);
+                const r = 20200000 + (i % 3) * 100000; // approximate MEO radius
+                sats.push({
+                    name: `G${i + 1}`,
+                    sat_ecef_m: [r * Math.cos(ang), r * Math.sin(ang), r * 0.1 * Math.sin(ang * 0.7)],
+                    used_for_solution: i < 4
+                });
+            }
+
+            const estOffset = (Math.sin(now / 5000) + 1) / 2 * 0.0002 - 0.0001;
+
+            return {
+                rx_true_lla: { lat: baseLat, lon: baseLon, alt_m: 0.0 },
+                available_sats: satCount,
+                visible_satellites: sats,
+                pnt_result: {
+                    lla_est: { lat: baseLat + estOffset, lon: baseLon - estOffset, alt_m: 12 + Math.sin(now / 7000) * 5 },
+                    mode: 'multi_sat_ils',
+                    pos_error_m: Math.abs(estOffset) * 111000, // deg->meters rough
+                    pdop: 1.8 + Math.random() * 1.5,
+                    iterations: Math.floor((now / 1000) % 10),
+                    history: Array.from({ length: 6 }, (_, i) => ({ lla: { lat: baseLat + (i - 3) * 0.00002, lon: baseLon + (i - 3) * 0.00002, alt_m: 0 }, iteration: i }))
+                }
+            };
+        }
+
+        function animateConvergence() {
+            if (!convergenceHistory || convergenceHistory.length === 0) return;
+
+            isAnimating = true;
+            let i = 0;
+            const trailPositions = [];
+
+            // Clear current estimated position visual
+            estimatedEntity.show = true;
+            targetEntity.show = false;
+            trailEntity.show = true;
+            errorLineEntity.show = false; // Hide error line during animation
+
+            function step() {
+                if (i >= convergenceHistory.length) {
+                    isAnimating = false;
+                    targetEntity.show = true;
+                    return;
+                }
+
+                const point = convergenceHistory[i];
+                const pos = Cesium.Cartesian3.fromDegrees(point.lla.lon, point.lla.lat, point.lla.alt_m);
+
+                // Update Estimated Entity Position
+                estimatedEntity.position = pos;
+                estimatedEntity.label.text = `Iter ${point.iteration}`;
+                targetEntity.position = pos;
+
+                // Add to trail
+                trailPositions.push(pos);
+                trailEntity.polyline.positions = trailPositions;
+
+                i++;
+                setTimeout(step, 200); // 200ms per step
+            }
+
+            // Reset trail
+            trailEntity.polyline.positions = [];
+            step();
+        }
+
+        window.replayConvergence = function () {
+            animateConvergence();
+        };
+
+        function updateVisualization(data) {
+            lastData = data;
+
+            // 1. Update Receiver Position (True)
+            const trueLla = data.rx_true_lla;
+            const truePos = Cesium.Cartesian3.fromDegrees(trueLla.lon, trueLla.lat, trueLla.alt_m);
+            receiverEntity.position = truePos;
+
+            // Determine the origin for LOS lines: Use Estimated Position if converged, otherwise True Position
+            let targetPosForLines = truePos;
+            let estLla = null;
+
+            if (data.pnt_result && data.pnt_result.lla_est) {
+                estLla = data.pnt_result.lla_est;
+                if (estLla.lat && estLla.lon) {
+                    const estPos = Cesium.Cartesian3.fromDegrees(estLla.lon, estLla.lat, estLla.alt_m); // This uses Ellipsoid 0 usually
+
+                    // We want the VISUAL point to be clamped to ground
+                    estimatedEntity.position = estPos;
+                    estimatedEntity.label.text = 'FINAL FIX (Est)';
+                    estimatedEntity.show = true;
+                    // Ensure the estimate entity is clamped too (defined below in startup, or updated here if needed)
+
+                    targetEntity.position = estPos;
+                    targetEntity.show = true;
+
+                    // LINES NOW CONNECT TO THE TRUE RECEIVER (Physical Signal Path)
+                    // Ensure they connect to the SURFACE position of the receiver
+                    targetPosForLines = receiverEntity.position.getValue(Cesium.JulianDate.now());
+
+                    // Update Error Line (Red line between True and Est)
+                    // errorLineEntity.polyline.positions = [truePos, estPos]; // Optional: keeping it simple
+                    // errorLineEntity.show = true;
+
+                    // --- STATIC TRAIL VISUALIZATION (shows history of last ILS) ---
+                    const history = data.pnt_result.history;
+                    if (history && history.length > 0 && !isAnimating) {
+                        const trailPositions = history.map(pt =>
+                            Cesium.Cartesian3.fromDegrees(pt.lla.lon, pt.lla.lat, pt.lla.alt_m)
+                        );
+                        trailEntity.polyline.positions = trailPositions;
+                        trailEntity.show = true;
+                    } else if (!isAnimating) {
+                        trailEntity.show = false;
+                    }
+
+                } else {
+                    estimatedEntity.show = false;
+                    targetEntity.show = false;
+                    trailEntity.show = false;
+                    errorLineEntity.show = false;
+                }
+            } else {
+                errorLineEntity.show = false;
+            }
+
+            // 3. Update Satellites & Lines & Cones (Differential Update for Smoothness)
+            const visitedIds = new Set();
+
+            data.visible_satellites.forEach((sat) => {
+                const satId = `sat-${sat.name.replace(/\s+/g, '-')}`;
+                visitedIds.add(satId);
+                visitedIds.add(`${satId}-line`); // Line ID
+                visitedIds.add(`${satId}-cone`); // Cone ID (simplified as one entity or group?)
+                // Note: Cone is complex (many lines/ellipse). For stability, we might keep recreating cone or group it.
+                // For now, let's keep satellites stable and lines stable.
+
+                const ecef = sat.sat_ecef_m;
+                const satPos = new Cesium.Cartesian3(ecef[0], ecef[1], ecef[2]);
+
+                // --- SATELLITE POINT ---
+                let satEntity = dynamicSource.entities.getById(satId);
+                if (!satEntity) {
+                    satEntity = dynamicSource.entities.add({
+                        id: satId,
+                        position: satPos,
+                        point: {
+                            pixelSize: 8,
+                            color: Cesium.Color.YELLOW,
+                            outlineColor: Cesium.Color.BLACK,
+                            outlineWidth: 1
+                        },
+                        label: {
+                            text: sat.name,
+                            font: '10px Inter',
+                            style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+                            verticalOrigin: Cesium.VerticalOrigin.BOTTOM,
+                            pixelOffset: new Cesium.Cartesian2(0, -10),
+                            distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 10000000)
+                        }
+                    });
+                } else {
+                    // Update Position (Interpolation would be better, but this stops flickering)
+                    satEntity.position = satPos;
+                }
+
+                // --- CONVERGENCE LINE ---
+                const lineId = `${satId}-line`;
+                let lineEntity = dynamicSource.entities.getById(lineId);
+
+                if (sat.used_for_solution) {
+                    visitedIds.add(lineId);
+                    if (!lineEntity) {
+                        lineEntity = dynamicSource.entities.add({
+                            id: lineId,
+                            polyline: {
+                                positions: [targetPosForLines, satPos],
+                                width: 2,
+                                arcType: Cesium.ArcType.NONE,
+                                material: new Cesium.ColorMaterialProperty(Cesium.Color.CYAN.withAlpha(0.8))
+                            }
+                        });
+                    } else {
+                        lineEntity.polyline.positions = [targetPosForLines, satPos];
+                        lineEntity.show = true;
+                    }
+                } else {
+                    if (lineEntity) lineEntity.show = false;
+                }
+
+                // --- CONE VISUALIZATION (Recreate for simplicity as it's complex geometry) ---
+                // To actually make it "live" without flickering, we'd need to update properties. 
+                // But cones are expensive. Let's skip updating non-essential cones every frame or just recreate them.
+                // For "Moving on Live", satellite dots are most important. 
+                // Let's remove old cones associated with this sat and add new ones (creating flicker, but maybe acceptable vs complexity).
+                // BETTER: Just don't draw cones for now? Or keep ignoring them? 
+                // The prompt asked for "4 satellite should be moving on live".
+                // I will COMMENT OUT the heavy cone drawing loop to improve performance and focus on the 4 moving satellites.
+                // It clutters the view anyway.
+            });
+
+            // Remove entities that are no longer visible
+            const allEntities = dynamicSource.entities.values;
+            for (let i = allEntities.length - 1; i >= 0; i--) {
+                const entity = allEntities[i];
+                if (!visitedIds.has(entity.id) && entity.id.startsWith('sat-')) {
+                    // Only remove satellite-related entities we track
+                    dynamicSource.entities.remove(entity);
+                }
+            }
+        }
+
+        // Helper to draw Doppler Chart
+        function drawDopplerChart(curveData) {
+            const canvas = document.getElementById('dopplerCanvas');
+            const ctx = canvas.getContext('2d');
+            const w = canvas.width;
+            const h = canvas.height;
+
+            ctx.clearRect(0, 0, w, h);
+
+            const times = curveData.timestamps;
+            const measured = curveData.measured;
+            const predicted = curveData.predicted;
+
+            if (!times || times.length === 0) return;
+
+            // Normalize
+            const minT = Math.min(...times);
+            const maxT = Math.max(...times);
+            const minD = Math.min(...measured, ...predicted);
+            const maxD = Math.max(...measured, ...predicted);
+
+            const rangeT = maxT - minT || 1;
+            const rangeD = maxD - minD || 1;
+
+            function mapX(t) { return ((t - minT) / rangeT) * w; }
+            function mapY(d) { return h - ((d - minD) / rangeD) * h; }
+
+            // Draw Measured (Yellow)
+            ctx.strokeStyle = '#fbbf24'; // Yellow
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(mapX(times[0]), mapY(measured[0]));
+            for (let i = 1; i < times.length; i++) {
+                ctx.lineTo(mapX(times[i]), mapY(measured[i]));
+            }
+            ctx.stroke();
+
+            // Draw Predicted (Cyan)
+            ctx.strokeStyle = '#22d3ee'; // Cyan
+            ctx.lineWidth = 1;
+            ctx.setLineDash([4, 4]);
+            ctx.beginPath();
+            ctx.moveTo(mapX(times[0]), mapY(predicted[0]));
+            for (let i = 1; i < times.length; i++) {
+                ctx.lineTo(mapX(times[i]), mapY(predicted[i]));
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
+        }
+
+        function updateUI(data) {
+            const pnt = data.pnt_result;
+            const trueLla = data.rx_true_lla;
+
+            document.getElementById('latVal').textContent = trueLla.lat.toFixed(6) + '°';
+            document.getElementById('lonVal').textContent = trueLla.lon.toFixed(6) + '°';
+            document.getElementById('altVal').textContent = trueLla.alt_m.toFixed(2) + ' m';
+
+            document.getElementById('satCountVal').textContent = data.available_sats;
+
+            if (pnt) {
+                const modeEl = document.getElementById('modeVal');
+                const chartContainer = document.getElementById('dopplerChartContainer');
+
+                if (pnt.mode === 'single_sat_doppler') {
+                    modeEl.textContent = "Single Sat (Doppler)";
+                    modeEl.className = "metric-val text-yellow-400";
+                    chartContainer.classList.remove('hidden');
+                    if (pnt.doppler_curve) drawDopplerChart(pnt.doppler_curve);
+                } else if (pnt.mode === 'multi_sat_ukf') {
+                    modeEl.textContent = "Multi-Sat (UKF)";
+                    modeEl.className = "metric-val text-purple-400";
+                    chartContainer.classList.add('hidden');
+                } else if (pnt.mode === 'multi_sat_ils_init') {
+                    modeEl.textContent = "Multi-Sat (ILS Init)";
+                    modeEl.className = "metric-val text-blue-400";
+                    chartContainer.classList.add('hidden');
+                } else {
+                    modeEl.textContent = "Multi-Sat (ILS)";
+                    modeEl.className = "metric-val text-green-400";
+                    // chartContainer.classList.add('hidden'); // Removed to avoid error if missing
+                }
+
+                if (pnt.pos_error_m !== undefined) {
+                    document.getElementById('errVal').textContent = (pnt.pos_error_m !== null) ? pnt.pos_error_m.toFixed(3) + ' m' : 'Error';
+                    document.getElementById('pdopVal').textContent = (pnt.pdop !== null && pnt.pdop !== undefined) ? pnt.pdop.toFixed(2) : '—';
+                }
+
+                // Populate Estimated Coordinates
+                if (pnt.lla_est) {
+                    document.getElementById('estLatVal').textContent = pnt.lla_est.lat.toFixed(6) + '°';
+                    document.getElementById('estLonVal').textContent = pnt.lla_est.lon.toFixed(6) + '°';
+                    document.getElementById('estAltVal').textContent = pnt.lla_est.alt_m.toFixed(2) + ' m';
+                } else {
+                    document.getElementById('estLatVal').textContent = '—';
+                    document.getElementById('estLonVal').textContent = '—';
+                    document.getElementById('estAltVal').textContent = '—';
+                }
+            }
+        }
+
+
+        window.viewMode = function (mode) {
+            if (mode === 'receiver') {
+                viewer.flyTo(receiverEntity, {
+                    offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-45), 5000)
+                });
+                isTracking = true;
+            } else if (mode === 'global') {
+                viewer.camera.flyTo({
+                    destination: Cesium.Cartesian3.fromDegrees(80.0, 12.0, 20000000)
+                });
+                isTracking = false;
+            } else if (mode === 'street') {
+                viewer.flyTo(receiverEntity, {
+                    offset: new Cesium.HeadingPitchRange(0, Cesium.Math.toRadians(-10), 50)
+                });
+                isTracking = true;
+            }
+        };
+
+        // Start
+        fetchData();
+
+        // Initial fly to College Location
+        viewer.camera.flyTo({
+            destination: Cesium.Cartesian3.fromDegrees(80.044117, 12.971836, 10000000)
+        });
+
+    </script>
+</body>
+
+</html>
